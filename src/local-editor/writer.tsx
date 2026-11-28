@@ -77,6 +77,11 @@ const specialMDX = (body: string) =>
   /^(import|export)\s/m.test(body) ||
   /<[A-Za-z]|\{/.test(body.replace(/```[\s\S]*?```/g, ""));
 const snapshot = (post: Post) => JSON.stringify([post.metadata, post.body]);
+/** 블로그와 같은 규칙: data-theme가 있으면 그 값, 없으면 시스템 설정 */
+const isDark = () => {
+  const theme = document.documentElement.dataset.theme;
+  return theme ? theme === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+};
 
 export default function Writer({ base }: { base: string }) {
   const api = `${base.replace(/\/$/, "")}/__local-editor/posts/`;
@@ -99,6 +104,23 @@ export default function Writer({ base }: { base: string }) {
   const [gitError, setGitError] = useState("");
   const [gitNotice, setGitNotice] = useState("");
   const [message, setMessage] = useState("");
+  const [dark, setDark] = useState(isDark);
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const sync = () => setDark(isDark());
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
+  function toggleTheme() {
+    const next = dark ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    try {
+      localStorage.setItem("theme", next);
+    } catch {
+      // 저장소가 막혀 있어도 이번 화면에서는 적용됩니다.
+    }
+    setDark(!dark);
+  }
   async function request(path = "", method = "GET", data?: unknown, endpoint = api) {
     const response = await fetch(`${endpoint}${path}`, {
       method,
@@ -310,9 +332,29 @@ export default function Writer({ base }: { base: string }) {
   return (
     <div className="writer">
       <header className="writer-header">
-        <a href={base}>← 블로그</a>
+        <a className="writer-back" href={base}>
+          ← 블로그
+        </a>
         <strong>글 작성</strong>
         <span className="local-badge">LOCAL ONLY</span>
+        <button
+          className="theme-toggle"
+          type="button"
+          aria-label={dark ? "라이트 모드로 전환" : "다크 모드로 전환"}
+          title={dark ? "라이트 모드" : "다크 모드"}
+          onClick={toggleTheme}
+        >
+          {dark ? (
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4.25" />
+              <path d="M12 2.75v2M12 19.25v2M2.75 12h2M19.25 12h2M5.46 5.46l1.41 1.41M17.13 17.13l1.41 1.41M5.46 18.54l1.41-1.41M17.13 6.87l1.41-1.41" />
+            </svg>
+          ) : (
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
+              <path d="M20.25 14.6A8.25 8.25 0 0 1 9.4 3.75a8.25 8.25 0 1 0 10.85 10.85Z" />
+            </svg>
+          )}
+        </button>
       </header>
       <div className="writer-grid">
         <aside>
@@ -343,7 +385,7 @@ export default function Writer({ base }: { base: string }) {
                   maxLength={2000}
                   onChange={(e) => setMessage(e.target.value)}
                 />
-                <button className="primary" disabled={busy} onClick={() => void publish()}>
+                <button className="btn" disabled={busy} onClick={() => void publish()}>
                   커밋 & 푸시
                 </button>
               </>
@@ -394,10 +436,13 @@ export default function Writer({ base }: { base: string }) {
                 aria-current={post?.id === row.id ? "page" : undefined}
                 onClick={() => void open(row.id)}
               >
-                <span>{row.title}</span>
+                <span>
+                  {row.title}
+                  {row.draft && !row.error && <em className="draft-badge">초안</em>}
+                </span>
                 <small>
                   {LANG_NAMES[row.lang] ?? row.lang} ·{" "}
-                  {row.error ? "파일 확인 필요" : row.draft ? "초안" : "공개"} ·{" "}
+                  {row.error ? "파일 확인 필요 · " : ""}
                   {row.id.slice(row.id.indexOf("/") + 1)}
                 </small>
               </button>
@@ -435,7 +480,7 @@ export default function Writer({ base }: { base: string }) {
                   />{" "}
                   자동 저장
                 </label>
-                <button disabled={busy} onClick={() => void save()}>
+                <button className="btn" disabled={busy} onClick={() => void save()}>
                   저장 ⌘/Ctrl S
                 </button>
                 <button className="delete-post" disabled={busy} onClick={() => void remove()}>
@@ -467,22 +512,35 @@ export default function Writer({ base }: { base: string }) {
                   미리보기 ↗
                 </a>
               </div>
+              <div className="post-head">
+                <p className="post-category">
+                  {CATEGORY_LABELS[post.metadata.category][langOf(post.id)]}
+                  {post.metadata.draft !== false && <em className="draft-badge">초안</em>}
+                  {post.metadata.pinned && <em className="pinned-badge">고정</em>}
+                </p>
+                <textarea
+                  className="title-input"
+                  rows={1}
+                  onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
+                  aria-label="제목"
+                  placeholder="제목"
+                  disabled={busy}
+                  value={post.metadata.title}
+                  onChange={(e) => metadata("title", e.target.value.replace(/\s*\n\s*/g, " "))}
+                />
+                <textarea
+                  className="description-input"
+                  rows={1}
+                  onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
+                  aria-label="설명"
+                  placeholder="한 줄 설명 (검색·RSS·OG에 쓰여요)"
+                  disabled={busy}
+                  value={post.metadata.description}
+                  onChange={(e) => metadata("description", e.target.value.replace(/\s*\n\s*/g, " "))}
+                />
+              </div>
               <fieldset disabled={busy}>
                 <legend>글 정보</legend>
-                <label>
-                  제목
-                  <input
-                    value={post.metadata.title}
-                    onChange={(e) => metadata("title", e.target.value)}
-                  />
-                </label>
-                <label>
-                  설명
-                  <input
-                    value={post.metadata.description}
-                    onChange={(e) => metadata("description", e.target.value)}
-                  />
-                </label>
                 <div className="metadata-row">
                   <label>
                     카테고리
@@ -604,7 +662,8 @@ export default function Writer({ base }: { base: string }) {
                 <MDXEditor
                   key={`${post.id}-${editorKey}`}
                   markdown={post.body}
-                  contentEditableClassName="writing-area"
+                  className={dark ? "dark-theme" : ""}
+                  contentEditableClassName="writing-area prose"
                   onChange={(body, initial) => {
                     if (!initial && current.current)
                       change({ ...current.current, body });

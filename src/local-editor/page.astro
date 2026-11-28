@@ -1,10 +1,27 @@
 ---
+// 블로그와 같은 글꼴(Pretendard)과 디자인 토큰(writer.css → global.css)을 씁니다.
+import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
 import Editor from './writer';
+
+const base = import.meta.env.BASE_URL;
 ---
 <!doctype html>
 <html lang="ko">
-  <head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width" /><meta name="robots" content="noindex" /><title>로컬 글 작성</title></head>
-  <body><Editor client:only="react" base={import.meta.env.BASE_URL} /></body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" type="image/svg+xml" href={`${base}favicon.svg`} />
+    <title>로컬 글 작성</title>
+    <!-- 블로그에서 고른 테마를 깜빡임 없이 적용 -->
+    <script is:inline>
+      try {
+        const stored = localStorage.getItem('theme');
+        if (stored === 'light' || stored === 'dark') document.documentElement.setAttribute('data-theme', stored);
+      } catch {}
+    </script>
+  </head>
+  <body><Editor client:only="react" base={base} /></body>
   <script>
     // Content saves trigger Astro full reloads. Scope those reloads away from
     // this editing document; preview tabs retain their normal live updates.
