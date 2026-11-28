@@ -49,6 +49,10 @@ type Metadata = {
 };
 type Post = { id: string; metadata: Metadata; body: string; revision: string };
 type Row = { id: string; lang: Lang; title: string; draft?: boolean; error?: boolean };
+type Change = { path: string; kind: "added" | "modified" | "deleted" };
+type GitStatus = { branch: string; changes: Change[]; ahead: number | null };
+const KIND_LABELS: Record<Change["kind"], string> = { added: "추가", modified: "수정", deleted: "삭제" };
+const POST_DIR = "src/content/blog/";
 const langOf = (id: string) => id.split("/")[0] as Lang;
 /** 미리보기 주소: 기본 언어는 /blog/, 그 외는 /<lang>/blog/ */
 const previewPath = (id: string) => {
@@ -76,6 +80,7 @@ const snapshot = (post: Post) => JSON.stringify([post.metadata, post.body]);
 
 export default function Writer({ base }: { base: string }) {
   const api = `${base.replace(/\/$/, "")}/__local-editor/posts/`;
+  const gitApi = `${base.replace(/\/$/, "")}/__local-editor/git/`;
   const [rows, setRows] = useState<Row[]>([]);
   const [post, setPost] = useState<Post | null>(null);
   const current = useRef<Post | null>(null);
@@ -90,8 +95,12 @@ export default function Writer({ base }: { base: string }) {
   const [source, setSource] = useState(false);
   const [editorKey, setEditorKey] = useState(0);
   const [autoSave, setAutoSave] = useState(true);
-  async function request(path = "", method = "GET", data?: unknown) {
-    const response = await fetch(`${api}${path}`, {
+  const [git, setGit] = useState<GitStatus | null>(null);
+  const [gitError, setGitError] = useState("");
+  const [gitNotice, setGitNotice] = useState("");
+  const [message, setMessage] = useState("");
+  async function request(path = "", method = "GET", data?: unknown, endpoint = api) {
+    const response = await fetch(`${endpoint}${path}`, {
       method,
       headers: data ? { "Content-Type": "application/json" } : {},
       body: data ? JSON.stringify(data) : undefined,
@@ -103,7 +112,15 @@ export default function Writer({ base }: { base: string }) {
     if (!response.ok) throw new Error(result.error || "요청에 실패했습니다.");
     return result;
   }
+  async function refreshGit() {
+    try {
+      setGit(await request("", "GET", undefined, gitApi));
+    } catch (e) {
+      setGitError((e as Error).message);
+    }
+  }
   async function refresh() {
+    void refreshGit();
     setRows(await request());
   }
   useEffect(() => {
@@ -225,6 +242,7 @@ export default function Writer({ base }: { base: string }) {
       saved.current = "";
       setPost(null);
       setRows((items) => items.filter((row) => row.id !== selected.id));
+      void refreshGit();
       setError("");
       setStatus("글을 삭제했습니다.");
     } catch (e) {
@@ -235,6 +253,60 @@ export default function Writer({ base }: { base: string }) {
       setBusy(false);
     }
   }
+  /** 지금까지의 글 추가·수정·삭제를 커밋 하나로 묶어 푸시합니다. */
+  async function publish(pushOnly = false) {
+    if (busy) return;
+    setBusy(true);
+    setGitError("");
+    setGitNotice("");
+    try {
+      if (current.current && !(await save())) return;
+      const latest: GitStatus = await request("", "GET", undefined, gitApi);
+      setGit(latest);
+      if (pushOnly) {
+        if (!window.confirm(`아직 푸시하지 않은 커밋 ${latest.ahead ?? ""}개를 origin/${latest.branch}에 푸시할까요?`)) return;
+        setGitNotice("푸시 중…");
+        setGit(await request("", "POST", { action: "push" }, gitApi));
+        setGitNotice("푸시 완료 · GitHub Actions가 배포를 시작합니다.");
+        return;
+      }
+      if (!latest.changes.length) {
+        setGitNotice("커밋할 글 변경사항이 없습니다.");
+        return;
+      }
+      const list = latest.changes
+        .slice(0, 15)
+        .map((c) => `· ${KIND_LABELS[c.kind]} ${c.path}`)
+        .join("\n");
+      const more = latest.changes.length > 15 ? `\n… 외 ${latest.changes.length - 15}개` : "";
+      if (!window.confirm(`파일 ${latest.changes.length}개를 커밋하고 origin/${latest.branch}에 푸시할까요?\n푸시하면 바로 배포됩니다.\n\n${list}${more}`)) return;
+      setGitNotice("커밋·푸시 중…");
+      const result = await request("", "POST", { action: "publish", message: message.trim() || defaultMessage(latest) }, gitApi);
+      setGit(result);
+      setMessage("");
+      if (result.pushed) setGitNotice(`커밋 ${result.commit} · 푸시 완료. GitHub Actions가 배포를 시작합니다.`);
+      else {
+        setGitNotice(`커밋 ${result.commit}은 만들었지만 푸시하지 못했습니다.`);
+        setGitError(result.pushError);
+      }
+    } catch (e) {
+      setGitNotice("");
+      setGitError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function defaultMessage(status: GitStatus | null = git) {
+    const posts = (status?.changes ?? []).filter((c) => c.path.startsWith(POST_DIR));
+    if (posts.length === 1) {
+      const id = posts[0].path.slice(POST_DIR.length);
+      const title = rows.find((row) => row.id === id)?.title ?? id;
+      return `post: ${KIND_LABELS[posts[0].kind]} ${title}`;
+    }
+    return `post: 글 ${posts.length || status?.changes.length || 0}개 업데이트`;
+  }
+  const draftOf = (path: string) =>
+    path.startsWith(POST_DIR) && rows.find((row) => row.id === path.slice(POST_DIR.length))?.draft;
   return (
     <div className="writer">
       <header className="writer-header">
@@ -244,6 +316,46 @@ export default function Writer({ base }: { base: string }) {
       </header>
       <div className="writer-grid">
         <aside>
+          <section className="publish" aria-label="커밋과 푸시">
+            <h2>
+              배포 대기
+              {git && <small>{git.branch}</small>}
+            </h2>
+            {git && git.changes.length > 0 ? (
+              <ul>
+                {git.changes.map((c) => (
+                  <li key={c.path} className={`change-${c.kind}`}>
+                    <b>{KIND_LABELS[c.kind]}</b>
+                    <span title={c.path}>{c.path.replace(POST_DIR, "")}</span>
+                    {draftOf(c.path) && <em>초안</em>}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="hint">{git ? "커밋할 글 변경사항이 없습니다." : "Git 상태를 확인하는 중…"}</p>
+            )}
+            {git && git.changes.length > 0 && (
+              <>
+                <input
+                  aria-label="커밋 메시지"
+                  placeholder={defaultMessage()}
+                  value={message}
+                  maxLength={2000}
+                  onChange={(e) => setMessage(e.target.value)}
+                />
+                <button className="primary" disabled={busy} onClick={() => void publish()}>
+                  커밋 & 푸시
+                </button>
+              </>
+            )}
+            {git && !git.changes.length && !!git.ahead && (
+              <button disabled={busy} onClick={() => void publish(true)}>
+                푸시 안 된 커밋 {git.ahead}개 푸시
+              </button>
+            )}
+            {gitNotice && <p className="hint" role="status">{gitNotice}</p>}
+            {gitError && <p className="error" role="alert">{gitError}</p>}
+          </section>
           <h2>내 글</h2>
           <form
             onSubmit={(e) => {
@@ -293,8 +405,8 @@ export default function Writer({ base }: { base: string }) {
           </nav>
           <p className="hint">
             파일은 src/content/blog/&lt;언어&gt;/에 저장됩니다. 언어 폴더에 같은
-            파일명이 있으면 번역본으로 연결됩니다. 공개 여부를 바꿔도 배포는 Git
-            push 후 진행됩니다.
+            파일명이 있으면 번역본으로 연결됩니다. 작업을 마치면 위의 커밋 &amp;
+            푸시로 한 번에 배포합니다.
           </p>
         </aside>
         <main>

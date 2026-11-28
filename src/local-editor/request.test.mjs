@@ -11,7 +11,7 @@ test('editor page and API are registered together only for dev', () => {
   for (const command of ['dev', 'build', 'preview', 'sync']) {
     const routes = [];
     integration().hooks['astro:config:setup']({ command, config: { root: new URL('file:///tmp/blog/') }, injectRoute: route => routes.push(route), updateConfig() {} });
-    assert.deepEqual(routes.map(r => r.pattern), command === 'dev' ? ['/editor/', '/__local-editor/posts/'] : []);
+    assert.deepEqual(routes.map(r => r.pattern), command === 'dev' ? ['/editor/', '/__local-editor/posts/', '/__local-editor/git/'] : []);
   }
 });
 

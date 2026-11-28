@@ -20,6 +20,11 @@ export default function localEditor() {
           entrypoint: fileURLToPath(new URL('./endpoint.ts', import.meta.url)),
           prerender: false,
         });
+        injectRoute({
+          pattern: '/__local-editor/git/',
+          entrypoint: fileURLToPath(new URL('./git-endpoint.ts', import.meta.url)),
+          prerender: false,
+        });
       },
     },
   };

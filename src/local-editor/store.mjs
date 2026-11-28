@@ -89,6 +89,8 @@ export function createStore(directory) {
   }
   return {
     get,
+    /** 글 저장과 같은 순서로 실행합니다(커밋이 저장 도중에 끼어들지 않게). */
+    exclusive: serialize,
     async list() {
       const rows = [];
       for (const lang of LANGS) {
